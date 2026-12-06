@@ -120,6 +120,10 @@ static DAMAGE_WEAPON: AtomicU32 = AtomicU32::new(0);
 static REVEAL_AT: AtomicU32 = AtomicU32::new(0);
 static REVEALING: AtomicU32 = AtomicU32::new(0);
 
+/// Main-page rows this module adds first: "First person view" and "Unstuck".
+pub const MAIN_FPS: usize = 6;
+pub const MAIN_UNSTUCK: usize = 7;
+
 // ---- Pages ----
 pub const STEALTH: u32 = 20;
 pub const PLAYER2: u32 = 21;
@@ -176,7 +180,6 @@ const PLAYER2_ITEMS: &[Item] = &[
     Item::Toggle(DAMAGE, "Weapon damage multiplier", "Your current weapon hits harder."),
     Item::Sub(DAMAGE_PAGE, "Damage multiplier value", "2x to 100x."),
     Item::Sub(VISION_PAGE, "Vision mode", "Night vision and full bright."),
-    Item::Toggle(FIRST_PERSON, "First person view", "Forces the first person camera."),
     Item::Toggle(NO_SHAKE, "No camera shake", "Stops the camera from shaking."),
     Item::Toggle(RADIO, "Mobile radio", "Radio while on foot."),
 ];
@@ -570,6 +573,32 @@ fn drop_aggro(g: &Game<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Frees a player who can't move: stops every task, leaves (and removes) a vehicle that holds
+/// them, gives back their own model, movement and balance, and sets them down a little higher.
+fn unstuck(g: &Game<'_>) -> Result<()> {
+    if g.player_model_changed() {
+        let _ = g.restore_player_model();
+    }
+    let me = g.player()?;
+    let in_car = me.vehicle().ok().flatten();
+    ped_only(g, n::CLEAR_TASKS_NOW);
+    let _ = me.set_can_ragdoll(true);
+    let _ = me.set_velocity(Vec3::new(0.0, 0.0, 0.0));
+    if let Some(v) = in_car {
+        // Still held by it after the tasks are cleared: remove the vehicle.
+        let pos = me.position()?;
+        let _ = me.teleport(Vec3::new(pos.x, pos.y, pos.z + 1.0));
+        if me.vehicle().ok().flatten().is_some() {
+            let _ = v.delete();
+        }
+    } else {
+        let pos = me.position()?;
+        let _ = me.teleport(Vec3::new(pos.x, pos.y, pos.z + 0.5));
+    }
+    say(g, "Unstuck");
+    Ok(())
+}
+
 fn clean(g: &Game<'_>) {
     for hash in [n::CLEAR_BLOOD, n::CLEAR_DIRT, n::CLEAR_WET, n::CLEAR_SWEAT] {
         ped_only(g, hash);
@@ -640,6 +669,8 @@ impl Cheats {
     /// The rows this module adds to the main page, in order (after the trainer's own).
     pub fn main_rows() -> Vec<Row> {
         alloc::vec![
+            Row::toggle("First person view", is_on(FIRST_PERSON)).description("Forces the first person camera."),
+            Row::action("Unstuck").description("Frees you if you can't move: clears tasks, leaves a stuck vehicle, resets the player."),
             Row::submenu("Stealth & Police").description("Ignored by everyone, police off, friendly gangs, wanted level."),
             Row::submenu("Player extras").description("Armour, breath, loadouts, damage, vision, camera."),
             Row::submenu("Vehicle extras").description("Fuel, hotwire, tyres, acceleration, no gravity, upgrades."),
@@ -717,6 +748,15 @@ impl Cheats {
     /// Handles an event of this module's pages; `Ok(true)` if it was one.
     pub fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: &Event) -> Result<bool> {
         match *event {
+            Event::Selected { page: 0, row: MAIN_UNSTUCK } => {
+                unstuck(g)?;
+                Ok(true)
+            }
+            Event::Toggled { page: 0, row: MAIN_FPS, on } => {
+                self.set(g, FIRST_PERSON, on);
+                say(g, &alloc::format!("First person view: {}", if on { "on" } else { "off" }));
+                Ok(true)
+            }
             Event::Toggled { page, row, on } => {
                 let Some(Item::Toggle(id, name, _)) = Self::items(page).and_then(|i| i.get(row)).copied() else {
                     return Ok(false);

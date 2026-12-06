@@ -276,9 +276,9 @@ const MAIN_WEAPONS: usize = 3;
 const MAIN_WORLD: usize = 4;
 const MAIN_MONEY: usize = 5;
 /// The cheat-table pages (`cheats.rs`) take the main rows 6..12.
-const MAIN_CHEATS: usize = 6;
-const MAIN_CHEATS_END: usize = 12;
-const MAIN_UNLOAD: usize = 12;
+const MAIN_CHEATS: usize = 8;
+const MAIN_CHEATS_END: usize = 14;
+const MAIN_UNLOAD: usize = 14;
 const MONEY: u32 = 12;
 /// Money rows 0..AMOUNTS.len(): give these amounts; then the auto-cash toggle.
 const CASH_AMOUNTS: [(&str, u32); 5] = [
