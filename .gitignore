@@ -1,0 +1,20 @@
+target/
+/dist
+node_modules/
+*.log
+*.pdb
+.DS_Store
+.idea/
+.vscode/
+# Signing keys never belong in the repository (only keys/update.pub does).
+*.key
+*.pem
+.cloudflare-*.env
+
+# Third-party cheat table used only as a private reference: not ours to redistribute.
+*.CT
+# Upstream CI (release pipeline, mirror sync) is not part of this fork.
+/.github/
+/.gitlab-ci.yml
+# Patch for another project's checkout.
+/cgbj-controller-hold.patch
