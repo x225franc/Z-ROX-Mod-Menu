@@ -157,6 +157,22 @@ impl Ped<'_> {
         self.item_count(Item::CURRENCY_CASH)
     }
 
+    /// Takes up to `amount` cash from the ped's inventory (lands on a later frame). Returns how
+    /// much is being taken.
+    pub fn take_cash(&self, amount: u32) -> Result<u32> {
+        let inv = self.inventory()?;
+        let amount = amount.min(self.cash()?);
+        if amount == 0 {
+            return Ok(0);
+        }
+        // SAFETY: a live ped's inventory.
+        if unsafe { engine::take_items(inv, Item::CURRENCY_CASH.0, amount) } {
+            Ok(amount)
+        } else {
+            Err(Error::Refused("the wallet refused to give up the cash"))
+        }
+    }
+
     /// Adds `amount` cash (`CURRENCY_CASH`) to the ped's inventory (lands on a later frame and
     /// updates the HUD balance).
     pub fn give_cash(&self, amount: u32) -> Result<()> {

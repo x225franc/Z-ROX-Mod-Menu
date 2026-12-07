@@ -121,7 +121,7 @@ static REVEAL_AT: AtomicU32 = AtomicU32::new(0);
 static REVEALING: AtomicU32 = AtomicU32::new(0);
 
 /// Main-page rows this module adds first: "First person view" and "Unstuck".
-pub const MAIN_FPS: usize = 6;
+pub const MAIN_FPS: usize = 0;
 pub const MAIN_UNSTUCK: usize = 7;
 
 // ---- Pages ----
@@ -575,6 +575,16 @@ fn drop_aggro(g: &Game<'_>) -> Result<()> {
 
 /// Frees a player who can't move: stops every task, leaves (and removes) a vehicle that holds
 /// them, gives back their own model, movement and balance, and sets them down a little higher.
+/// After a vehicle spawn: the same release as "Unstuck", but the vehicle and the player's
+/// character are kept.
+pub fn unstuck_after_spawn(g: &Game<'_>) -> Result<()> {
+    let me = g.player()?;
+    ped_only(g, n::CLEAR_TASKS_NOW);
+    let _ = me.set_can_ragdoll(true);
+    let _ = me.set_velocity(Vec3::new(0.0, 0.0, 0.0));
+    Ok(())
+}
+
 fn unstuck(g: &Game<'_>) -> Result<()> {
     if g.player_model_changed() {
         let _ = g.restore_player_model();
@@ -666,10 +676,14 @@ fn say(g: &Game<'_>, msg: &str) {
 }
 
 impl Cheats {
+    /// The first row of the main page.
+    pub fn fps_row() -> Row {
+        Row::toggle("First person view", is_on(FIRST_PERSON)).description("Forces the first person camera.")
+    }
+
     /// The rows this module adds to the main page, in order (after the trainer's own).
     pub fn main_rows() -> Vec<Row> {
         alloc::vec![
-            Row::toggle("First person view", is_on(FIRST_PERSON)).description("Forces the first person camera."),
             Row::action("Unstuck").description("Frees you if you can't move: clears tasks, leaves a stuck vehicle, resets the player."),
             Row::submenu("Stealth & Police").description("Ignored by everyone, police off, friendly gangs, wanted level."),
             Row::submenu("Player extras").description("Armour, breath, loadouts, damage, vision, camera."),
@@ -790,7 +804,12 @@ impl Cheats {
                 } else {
                     me.set_wanted_level(row as u32)?;
                 }
-                say(g, &alloc::format!("Wanted level: {}", WANTED_LEVELS[row.min(6)]));
+                let got = me.wanted_level()?;
+                if got as usize == row {
+                    say(g, &alloc::format!("Wanted level: {}", WANTED_LEVELS[row.min(6)]));
+                } else {
+                    say(g, &alloc::format!("Wanted level: asked {row}, the game applied {got}"));
+                }
             }
             LOADOUT => {
                 if let (Some(h), Some(&(name, hash))) = (me(g), LOADOUTS.get(row)) {

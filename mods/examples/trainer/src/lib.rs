@@ -261,8 +261,13 @@ fn spawn(g: &Game<'_>, model: Model) -> Result<()> {
         return Err(Error::Refused("already in a vehicle"));
     }
     let car = g.spawn_vehicle(model, me.ahead(SPAWN_DISTANCE_M)?, me.heading()?)?;
-    me.enter(&car)
+    me.enter(&car)?;
+    g.after(UNSTUCK_AFTER_SPAWN_MS, cheats::unstuck_after_spawn);
+    Ok(())
 }
+
+/// How long after a vehicle spawn the player is released (time to be seated first).
+const UNSTUCK_AFTER_SPAWN_MS: u64 = 1000;
 
 // Menu pages, and the rows of the fixed pages.
 const MAIN: u32 = 0;
@@ -272,10 +277,10 @@ const VEHICLE: u32 = 3;
 const WEAPONS: u32 = 4;
 const WORLD: u32 = 5;
 const WEATHER: u32 = 6;
-const MAIN_WEAPONS: usize = 3;
-const MAIN_WORLD: usize = 4;
-const MAIN_MONEY: usize = 5;
-/// The cheat-table pages (`cheats.rs`) take the main rows 6..12.
+const MAIN_WEAPONS: usize = 4;
+const MAIN_WORLD: usize = 5;
+const MAIN_MONEY: usize = 6;
+/// The cheat-table pages (`cheats.rs`) take the main rows 7..14.
 const MAIN_CHEATS: usize = 8;
 const MAIN_CHEATS_END: usize = 14;
 const MAIN_UNLOAD: usize = 14;
@@ -292,6 +297,9 @@ const MONEY_AUTO: usize = CASH_AMOUNTS.len();
 /// "Auto cash" gives this much every `AUTO_CASH_MS` milliseconds.
 const AUTO_CASH: u32 = 100_000;
 const AUTO_CASH_MS: u64 = 3000;
+/// After the toggle: one "Remove" row per amount, then "Remove all cash".
+const MONEY_REMOVE: usize = MONEY_AUTO + 1;
+const MONEY_REMOVE_ALL: usize = MONEY_REMOVE + CASH_AMOUNTS.len();
 /// Whether noclip is on (for the unload hook, which can't reach the menu's state).
 static NOCLIP_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 const WORLD_TELEPORT: usize = 0;
@@ -313,9 +321,9 @@ const CLEAR_RADIUS: f32 = 60.0;
 const NO_NPCS_RADIUS: f32 = 500.0;
 /// Rounds given with a weapon from the menu.
 const MENU_AMMO: u32 = 250;
-const MAIN_SPAWN: usize = 0;
-const MAIN_PLAYER: usize = 1;
-const MAIN_VEHICLE: usize = 2;
+const MAIN_SPAWN: usize = 1;
+const MAIN_PLAYER: usize = 2;
+const MAIN_VEHICLE: usize = 3;
 const VEHICLE_REPAIR: usize = 0;
 const VEHICLE_FLIP: usize = 1;
 const VEHICLE_BOOST: usize = 2;
@@ -471,7 +479,17 @@ fn outfit_from_list(g: &Game<'_>, list: &str) -> Option<zrox::appearance::Outfit
 fn dress_switched(g: &Game<'_>, name: &'static str, model: Model) -> Result<()> {
     let list = g.store().get(&outfit_key(model));
     if list.is_none() {
-        say(g, &alloc::format!("{name} has no outfit yet: get near {name} once and the trainer remembers it"));
+        let me = g.player()?;
+        let worn = zrox::appearance::Outfit::of(g, &*me).map_or(0, |o| {
+            let n = o.items(g).len();
+            o.release(g);
+            n
+        });
+        if worn == 0 {
+            // Nothing worn means nothing drawn: don't leave the player invisible.
+            g.restore_player_model()?;
+            say(g, &alloc::format!("{name} has no outfit yet (would be invisible): get near {name} once, then retry"));
+        }
         return Ok(());
     }
     dress(g, name, list, false)
@@ -685,6 +703,10 @@ impl TrainerMenu {
             Row::toggle("Auto cash", self.auto_cash_task.is_some())
                 .description(alloc::format!("+${AUTO_CASH} every {} seconds while on.", AUTO_CASH_MS / 1000)),
         );
+        rows.extend(CASH_AMOUNTS.iter().map(|(label, _)| {
+            Row::action(alloc::format!("Remove {label}")).description("Takes this cash out of your wallet.")
+        }));
+        rows.push(Row::action("Remove all cash").description("Empties your wallet."));
         let title = match have {
             Some(c) => alloc::format!("Money (${c})"),
             None => alloc::string::String::from("Money"),
@@ -824,6 +846,7 @@ impl MenuHandler for TrainerMenu {
             MAIN,
             "Z-ROX",
             alloc::vec![
+                cheats::Cheats::fps_row(),
                 Row::submenu("Spawn vehicle").description("Pick a vehicle to spawn next to you."),
                 Row::submenu("Player").description("Health, invincibility, ammo, stamina, speed, proofs, character."),
                 Row::submenu("Vehicle").description("Repair, flip, boost, invincibility."),
@@ -879,6 +902,14 @@ impl MenuHandler for TrainerMenu {
                 let (label, amount) = CASH_AMOUNTS[row];
                 g.player()?.give_cash(amount)?;
                 say(g, &alloc::format!("+{label}"));
+            }
+            Event::Selected { page: MONEY, row } if (MONEY_REMOVE..=MONEY_REMOVE_ALL).contains(&row) => {
+                let me = g.player()?;
+                let amount = CASH_AMOUNTS.get(row - MONEY_REMOVE).map_or(u32::MAX, |&(_, a)| a);
+                match me.take_cash(amount)? {
+                    0 => say(g, "No cash to remove"),
+                    taken => say(g, &alloc::format!("-${taken}")),
+                }
             }
             Event::Toggled { page: MONEY, row: MONEY_AUTO, on } => {
                 if let Some(id) = self.auto_cash_task.take() {
