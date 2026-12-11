@@ -28,8 +28,6 @@ It works by calling the game's own script commands (by hash), the way the game's
 
 - Target: GTA VI, your own copy.
 - Open the menu with **F4**, or **RB + D-pad left** on a controller.
-- Menu controls: arrows / D-pad, Enter / A, Esc / B, Page Up/Down or LB/RB.
-- Hotkeys: F5 spawn vehicle, F6 weapons, F7 clear wanted, F8 never wanted, F9 god mode,
   F10 companion, F11 place a prop, F12 entity inspector.
 
 See [README-STEPS.md](README-STEPS.md) for usage and [docs/](docs) for the SDK documentation.

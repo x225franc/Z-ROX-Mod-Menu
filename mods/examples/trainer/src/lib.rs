@@ -9,27 +9,7 @@
 //! area). Each action shows a short message on screen. Arrows or the numpad move, Enter
 //! selects, Backspace or Escape goes back.
 //!
-//! | Action            | Default   | What it does                                                         |
-//! |-------------------|-----------|----------------------------------------------------------------------|
-//! | `spawn_vehicle`   | F5        | Spawns a vehicle 5 m ahead of the player and seats them in it.       |
-//! | `give_weapons`    | F6        | Gives the configured weapons with ammo and draws the first.          |
-//! | `clear_wanted`    | F7        | Clears the wanted level.                                             |
-//! | `never_wanted`    | F8        | Toggles "never wanted" (no wanted level, police ignore your crimes). |
-//! | `invincible`      | F9        | Toggles invincibility (the player takes no damage).                  |
-//! | `spawn_companion` | F10       | Spawns a ped 3 m ahead of the player, facing them.                   |
-//! | `spawn_prop`      | F11       | Puts a prop on the ground 2 m ahead of the player.                   |
-//! | `inspect`         | F12       | Entity inspector: logs the nearest people, vehicles and objects.     |
-//! | `look`            | Shift+F12 | "What am I looking at": what lies straight ahead, shown on screen.   |
-//!
-//! Settings (`[mod]` in zrox.toml):
-//! * `vehicle`: the vehicle to spawn, by the name the game shows (`"Banshee"`, `"Bravado Banshee"`;
-//!   the best search match is used) or by 64-bit model hash. Default: the model of the nearest
-//!   vehicle, or the first vehicle-cheat model this build knows when no vehicle is near.
-//! * `companion` / `prop`: the ped and object models `spawn_companion` and `spawn_prop` use (64-bit
-//!   model hashes). Default: the model of the nearest ped (or the player's own) and of the nearest
-//!   prop. A model that isn't in memory is requested; the spawn happens once it is.
-//! * `weapons`: comma-separated weapons, by name or by 32-bit hash (`0x63701876`); `ammo` (default
-//!   250). No default: the game's weapon names differ from earlier games'.
+//! The menu is the only entry point: no other hotkeys.
 //!
 //! A vehicle model that isn't in memory is requested first; the vehicle appears once it has loaded
 //! (within `zrox.model_wait_ms`).
@@ -46,65 +26,16 @@ mod cheats;
 use zrox::menu::{Event, Menu, MenuHandler, Page, Row};
 use zrox::Vec3;
 use zrox::{
-    catalog, vehicle, CriminalStatus, DamageType, Entity, Error, Flow, Game, Key, Mod, Model,
+    catalog, CriminalStatus, DamageType, Error, Flow, Game, Key, Mod, Model,
     RelationshipLevel, Result, TaskId, VehicleModel, Weapon, WeaponModel,
 };
 
 /// How far ahead of the player the vehicle appears.
 const SPAWN_DISTANCE_M: f32 = 5.0;
-/// How far around the player `inspect` looks, and how many of each kind it lists.
-const INSPECT_RADIUS_M: f32 = 50.0;
-const INSPECT_EACH: usize = 5;
-/// Where companions and props appear, ahead of the player.
-const COMPANION_DISTANCE_M: f32 = 3.0;
-const PROP_DISTANCE_M: f32 = 2.0;
-/// How far to look for a vehicle to copy when no model is configured.
-const COPY_RADIUS_M: f32 = 80.0;
 
 zrox::register!(register);
 
 fn register(m: &mut Mod) {
-    let configured: Option<Choice> = m.setting("vehicle").map(|v| {
-        let v = v.trim();
-        let hash = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
-            Some(hex) => u64::from_str_radix(&hex.replace('_', ""), 16).ok(),
-            None => v.parse::<u64>().ok(),
-        };
-        match hash {
-            Some(h) => Choice::Hash(Model::from_hash(h)),
-            None => Choice::Name(v.into()),
-        }
-    });
-    let weapons: Vec<Weapon> = match m.setting("weapons") {
-        Some(list) => list
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|w| match w.strip_prefix("0x").map(|h| u32::from_str_radix(&h.replace('_', ""), 16)) {
-                Some(Ok(hash)) => Weapon::from_hash(hash),
-                _ => Weapon::from_name(w),
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    let ammo = m.setting_u64("ammo").map_or(250, |a| a.min(9999) as u32);
-
-    m.action("spawn_vehicle", Key::F5, move |g| {
-        let me = g.player()?;
-        if me.vehicle()?.is_some() {
-            return Err(Error::Refused("already in a vehicle"));
-        }
-        let model = match &configured {
-            Some(Choice::Hash(m)) => *m,
-            Some(Choice::Name(name)) => match g.find_vehicle_models(name).first() {
-                Some(v) => v.model,
-                None => return Err(Error::NotFound),
-            },
-            None => nearest_vehicle_model(g)?,
-        };
-        spawn(g, model)
-    });
-
     m.menu(Key::F4, TrainerMenu::default());
     // Remembers how Jason, Lucia and Mandy look whenever one is around (or is the player), so a
     // switch to them can dress the new ped: a story character spawned on its own wears nothing.
@@ -135,121 +66,6 @@ fn register(m: &mut Mod) {
         Ok(())
     });
 
-    let companion = m.setting("companion").and_then(parse_hash);
-    m.action("spawn_companion", Key::F10, move |g| {
-        let me = g.player()?;
-        let at = me.ahead(COMPANION_DISTANCE_M)?;
-        let model = match companion {
-            Some(m) => m,
-            None => match g.peds_near(at, COPY_RADIUS_M).first() {
-                Some(p) => p.model()?,
-                None => me.model()?,
-            },
-        };
-        // Facing the player.
-        g.spawn_ped(model, at, me.heading()? + core::f32::consts::PI)?;
-        g.notify("Companion spawned")
-    });
-
-    let prop = m.setting("prop").and_then(parse_hash);
-    m.action("spawn_prop", Key::F11, move |g| {
-        let me = g.player()?;
-        let at = me.ahead(PROP_DISTANCE_M)?;
-        let model = match prop {
-            Some(m) => m,
-            None => {
-                let near = g.objects_near(at, COPY_RADIUS_M);
-                near.iter().find_map(|o| o.model().ok().filter(|m| m.hash() != 0)).ok_or(Error::NotFound)?
-            }
-        };
-        g.spawn_object_on_ground(model, at, me.heading()?)?;
-        g.notify("Prop placed")
-    });
-
-    m.action("give_weapons", Key::F6, move |g| {
-        if weapons.is_empty() {
-            return Err(Error::InvalidArgument("no weapons configured: set `weapons` in zrox.toml"));
-        }
-        let me = g.player()?;
-        // The last weapon given is the one drawn, so give the first one last.
-        for w in weapons.iter().rev() {
-            me.give_weapon(*w, ammo)?;
-        }
-        Ok(())
-    });
-
-    m.action("clear_wanted", Key::F7, |g| g.player()?.clear_wanted_level());
-
-    m.action("invincible", Key::F9, |g| {
-        let me = g.player()?;
-        let on = !me.is_invincible()?;
-        me.set_invincible(on)?;
-        zrox::log!("invincible: {}", if on { "on" } else { "off" });
-        Ok(())
-    });
-
-    let mut never_wanted = false;
-    m.action("never_wanted", Key::F8, move |g| {
-        g.player()?.never_wanted(!never_wanted)?;
-        never_wanted = !never_wanted;
-        zrox::log!("never wanted: {}", if never_wanted { "on" } else { "off" });
-        Ok(())
-    });
-
-    m.action("inspect", Key::F12, inspect);
-    m.action("look", zrox::Chord::new(Key::F12).shift(), look);
-}
-
-/// "What am I looking at": what lies straight ahead of the player, up to 60 m, shown on screen.
-fn look(g: &Game<'_>) -> Result<()> {
-    let me = g.player()?;
-    let eye = me.position()? + zrox::Vec3::new(0.0, 0.0, 0.6);
-    let ahead = me.ahead(60.0)? + zrox::Vec3::new(0.0, 0.0, 0.6);
-    let text = match g.raycast(eye, ahead, zrox::query::Hits::EVERYTHING, Some(&me.entity()))? {
-        None => alloc::string::String::from("Nothing ahead"),
-        Some(hit) => {
-            let d = hit.position.distance(eye);
-            match hit.entity {
-                Some(e) => alloc::format!("{:?} {} at {d:.1} m", e.kind(), e.model()?),
-                None => alloc::format!("The world (ground or a building) at {d:.1} m"),
-            }
-        }
-    };
-    zrox::log!("look: {text}");
-    g.notify(&text)
-}
-
-/// Logs what is around the player: pool use, and the nearest people, vehicles and objects with
-/// their model, distance, speed and health. Shows the nearest vehicle on screen.
-fn inspect(g: &Game<'_>) -> Result<()> {
-    for s in g.pool_stats() {
-        zrox::log!("inspect: {:?} pool {}/{}", s.kind, s.count, s.capacity);
-    }
-    let here = g.player()?.position()?;
-    let line = |e: &Entity<'_>| -> Result<alloc::string::String> {
-        let (hp, max) = e.health().unwrap_or((0.0, 0.0));
-        Ok(alloc::format!(
-            "{:?} {} at {:.1} m, {:.1} m/s, health {hp:.0}/{max:.0}",
-            e.kind(),
-            e.model()?,
-            e.position()?.distance(here),
-            e.speed().unwrap_or(0.0),
-        ))
-    };
-    for p in g.nearby_peds(INSPECT_RADIUS_M)?.iter().take(INSPECT_EACH) {
-        zrox::log!("inspect: {}", line(p)?);
-    }
-    for v in g.nearby_vehicles(INSPECT_RADIUS_M)?.iter().take(INSPECT_EACH) {
-        zrox::log!("inspect: {}", line(v)?);
-    }
-    for o in g.nearby_objects(INSPECT_RADIUS_M)?.iter().take(INSPECT_EACH) {
-        zrox::log!("inspect: {}{}", line(o)?, if o.is_pickup()? { " (pickup)" } else { "" });
-    }
-    match g.closest_vehicle(INSPECT_RADIUS_M) {
-        Ok(v) => g.notify(&line(&v)?),
-        Err(Error::NotFound) => g.notify("No vehicle nearby"),
-        Err(e) => Err(e),
-    }
 }
 
 /// Spawns `model` ahead of the player and seats them in it. A model that isn't in memory yet makes
@@ -267,7 +83,7 @@ fn spawn(g: &Game<'_>, model: Model) -> Result<()> {
 }
 
 /// How long after a vehicle spawn the player is released (time to be seated first).
-const UNSTUCK_AFTER_SPAWN_MS: u64 = 1000;
+const UNSTUCK_AFTER_SPAWN_MS: u64 = 2000;
 
 // Menu pages, and the rows of the fixed pages.
 const MAIN: u32 = 0;
@@ -1324,34 +1140,5 @@ impl MenuHandler for TrainerMenu {
             _ => {}
         }
         Ok(())
-    }
-}
-
-/// The `vehicle` setting.
-enum Choice {
-    Hash(Model),
-    Name(String),
-}
-
-/// The model of the nearest vehicle, or the first vehicle-cheat model this build knows when none
-/// is near.
-/// A 64-bit model hash, as `0x...` or decimal.
-fn parse_hash(v: &str) -> Option<Model> {
-    let v = v.trim();
-    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
-        Some(hex) => u64::from_str_radix(&hex.replace('_', ""), 16).ok(),
-        None => v.parse::<u64>().ok(),
-    }
-    .map(Model::from_hash)
-}
-
-fn nearest_vehicle_model(g: &Game<'_>) -> Result<Model> {
-    match g.nearest_vehicle(COPY_RADIUS_M) {
-        Ok(v) => v.model(),
-        Err(Error::NotFound) => vehicle::CHEAT_TABLE
-            .into_iter()
-            .find(|&m| g.request_model(m).is_ok())
-            .ok_or(Error::NotFound),
-        Err(e) => Err(e),
     }
 }
