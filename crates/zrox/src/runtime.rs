@@ -527,7 +527,7 @@ impl Runtime {
             let page = pad_share::page(now);
             let held = match page {
                 Some(p) => pad_share::menu_buttons(p),
-                None => pad_buttons(&table),
+                None => pad_buttons(&table) | xinput_menu_buttons(),
             };
             if let Some(p) = page {
                 pad_share::set_open(p, open);
@@ -538,7 +538,7 @@ impl Runtime {
             let (toggle, pad_keys) = mr.pad.poll(held, now, open);
             if open {
                 if page.is_none() {
-                    for c in PAD_BLOCKED {
+                    for c in PAD_BLOCKED.iter().copied().chain(PAD_BLOCKED_MORE.iter().map(|n| Control::named(n))) {
                         crate::controls::disable_with_related_raw(c);
                     }
                 }
@@ -561,7 +561,11 @@ impl Runtime {
                 // The menu takes the keyboard: collect its presses (on any thread), and let only the
                 // menu's own key through as a hotkey.
                 let shift = table.is_down(Key::Shift);
-                mr.queued.extend(mr.presses.poll(&table, now).into_iter().map(|k| (k, shift)));
+                let pressed = mr.presses.poll(&table, now);
+                for k in &pressed {
+                    crate::log!("menu: key {k:?}");
+                }
+                mr.queued.extend(pressed.into_iter().map(|k| (k, shift)));
                 fired.retain(|&i| i == mr.index);
             }
         }
@@ -931,6 +935,39 @@ const PAD_CONTROLS: [(u8, [Control; 2]); 7] = [
 
 /// Kept from the game while the menu is open (with every action on the same inputs): the D-pad,
 /// A, B and the shoulder buttons. Sticks and triggers stay with the game.
+/// More actions the D-pad, A, B and the shoulder buttons can trigger in the game (weapon and
+/// character wheels, phone, radio, vehicle and camera actions, interaction): blocked with the
+/// ones below while the menu is open, so a press drives the menu only. Names the game doesn't
+/// have do nothing.
+const PAD_BLOCKED_MORE: &[&str] = &[
+    "INPUT_SELECT_WEAPON", "INPUT_NEXT_WEAPON", "INPUT_PREV_WEAPON", "INPUT_SELECT_NEXT_WEAPON",
+    "INPUT_SELECT_PREV_WEAPON", "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR", "INPUT_WEAPON_WHEEL_NEXT",
+    "INPUT_WEAPON_WHEEL_PREV", "INPUT_CHARACTER_WHEEL", "INPUT_SELECT_CHARACTER_MICHAEL",
+    "INPUT_SELECT_CHARACTER_FRANKLIN", "INPUT_SELECT_CHARACTER_TREVOR", "INPUT_SELECT_CHARACTER_MULTIPLAYER",
+    "INPUT_MULTIPLAYER_INFO", "INPUT_INTERACTION_MENU", "INPUT_NEXT_CAMERA", "INPUT_VEH_CIN_CAM",
+    "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO", "INPUT_VEH_RADIO_WHEEL", "INPUT_VEH_NEXT_RADIO_TRACK",
+    "INPUT_VEH_PREV_RADIO_TRACK", "INPUT_RADIO_WHEEL_UD", "INPUT_RADIO_WHEEL_LR", "INPUT_VEH_HEADLIGHT",
+    "INPUT_VEH_HORN", "INPUT_VEH_DUCK", "INPUT_VEH_ROOF", "INPUT_VEH_SPECIAL", "INPUT_VEH_SELECT_NEXT_WEAPON",
+    "INPUT_VEH_SELECT_PREV_WEAPON", "INPUT_VEH_FLY_SELECT_NEXT_WEAPON", "INPUT_VEH_FLY_SELECT_PREV_WEAPON",
+    "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_PASSENGER_ATTACK", "INPUT_VEH_MOVE_UP_ONLY", "INPUT_VEH_MOVE_DOWN_ONLY",
+    "INPUT_VEH_MOVE_LEFT_ONLY", "INPUT_VEH_MOVE_RIGHT_ONLY", "INPUT_VEH_MOVE_UP_DOWN", "INPUT_VEH_MOVE_LEFT_RIGHT",
+    "INPUT_SPECIAL_ABILITY", "INPUT_SPECIAL_ABILITY_SECONDARY", "INPUT_SPECIAL_ABILITY_PC",
+    "INPUT_HUD_SPECIAL", "INPUT_TALK", "INPUT_DETONATE", "INPUT_ARREST", "INPUT_CONTEXT", "INPUT_CONTEXT_SECONDARY",
+    "INPUT_WEAPON_SPECIAL", "INPUT_WEAPON_SPECIAL_TWO", "INPUT_DROP_WEAPON", "INPUT_DROP_AMMO",
+    "INPUT_THROW_GRENADE", "INPUT_COVER", "INPUT_DIVE", "INPUT_SNIPER_ZOOM_IN", "INPUT_SNIPER_ZOOM_OUT",
+    "INPUT_SNIPER_ZOOM_UP_DOWN", "INPUT_CELLPHONE_UP", "INPUT_CELLPHONE_DOWN", "INPUT_CELLPHONE_LEFT",
+    "INPUT_CELLPHONE_RIGHT", "INPUT_CELLPHONE_SELECT", "INPUT_CELLPHONE_CANCEL", "INPUT_CELLPHONE_OPTION",
+    "INPUT_CELLPHONE_EXTRA_OPTION", "INPUT_CELLPHONE_SCROLL_FORWARD", "INPUT_CELLPHONE_SCROLL_BACKWARD",
+    "INPUT_CELLPHONE_CAMERA_FOCUS_LOCK", "INPUT_CELLPHONE_CAMERA_GRID", "INPUT_CELLPHONE_CAMERA_SELFIE",
+    "INPUT_CELLPHONE_CAMERA_DOF", "INPUT_CELLPHONE_CAMERA_EXPRESSION", "INPUT_FRONTEND_AXIS_UD",
+    "INPUT_FRONTEND_AXIS_LR", "INPUT_FRONTEND_X", "INPUT_FRONTEND_Y", "INPUT_FRONTEND_SELECT",
+    "INPUT_FRONTEND_LT", "INPUT_FRONTEND_RT", "INPUT_FRONTEND_LS", "INPUT_FRONTEND_RS",
+    "INPUT_SCRIPT_LB", "INPUT_SCRIPT_RB", "INPUT_SCRIPT_RUP", "INPUT_SCRIPT_RLEFT", "INPUT_SCRIPT_RRIGHT",
+    "INPUT_SCRIPT_RDOWN", "INPUT_SCRIPT_SELECT", "INPUT_SKIP_CUTSCENE", "INPUT_ENTER", "INPUT_RELOAD",
+    "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_BLOCK", "INPUT_PICKUP",
+    "INPUT_DUCK", "INPUT_ACCURATE_AIM", "INPUT_CINEMATIC_SLOWMO", "INPUT_CAMERA_PHOTO",
+];
+
 const PAD_BLOCKED: [Control; 16] = [
     Control::named("INPUT_FRONTEND_UP"),
     Control::named("INPUT_FRONTEND_DOWN"),
@@ -949,6 +986,23 @@ const PAD_BLOCKED: [Control; 16] = [
     Control::named("INPUT_PHONE"),
     Control::named("INPUT_JUMP"),
 ];
+
+/// The menu buttons held on an XInput pad. A host that gives the game its own pad input (VODKA)
+/// leaves the game's controls reading as up while the menu holds them back, so the menu reads the
+/// pad itself.
+fn xinput_menu_buttons() -> u8 {
+    let b = zrox_rt::win32::xinput_buttons();
+    let map = [
+        (0x1, PAD_UP),
+        (0x2, PAD_DOWN),
+        (0x4, PAD_LEFT),
+        (0x1000, PAD_A),
+        (0x2000, PAD_B),
+        (0x100, PAD_LB),
+        (0x200, PAD_RB),
+    ];
+    map.iter().filter(|(bit, _)| b & bit != 0).fold(0, |all, (_, m)| all | m)
+}
 
 /// The menu buttons held now. A button whose keyboard stand-in key is down is left out: with no
 /// controller connected the keyboard is a pad too, and the menu already reads those keys.

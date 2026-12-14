@@ -1,0 +1,16 @@
+[package]
+name = "zrox-vodka"
+description = "Z-ROX as a native mod: drop zrox.dll into the mods folder of a build that loads .dll mods."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "zrox"
+crate-type = ["cdylib"]
+
+[dependencies]
+zrox-inject = { path = "../zrox-inject" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemServices"] }

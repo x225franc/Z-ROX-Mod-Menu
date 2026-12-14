@@ -414,6 +414,44 @@ mod imp {
         (api.call_window_proc_w)(prev, hwnd, msg, wparam, lparam)
     }
 
+    /// The buttons held on any XInput pad (`XINPUT_GAMEPAD` bit flags), 0 with none or no XInput.
+    /// For hosts that give the game their own pad input and hide it from the game's controls.
+    pub fn xinput_buttons() -> u16 {
+        use core::sync::atomic::AtomicUsize;
+        // 0: not looked for, 1: not available, else the function.
+        static GET_STATE: AtomicUsize = AtomicUsize::new(0);
+        let mut f = GET_STATE.load(Ordering::Relaxed);
+        if f == 0 {
+            // SAFETY: export lookups in this process; LoadLibraryA of a system DLL by name.
+            f = unsafe {
+                let mut base = find_module("xinput1_4.dll");
+                if base.is_none() {
+                    if let Some(load) = resolve_proc("kernel32.dll", "LoadLibraryA") {
+                        let load: unsafe extern "system" fn(*const u8) -> *const u8 = core::mem::transmute(load);
+                        load(b"xinput1_4.dll\0".as_ptr());
+                        base = find_module("xinput1_4.dll");
+                    }
+                }
+                base.and_then(|b| find_export(b, "XInputGetState")).map_or(1, |p| p as usize)
+            };
+            GET_STATE.store(f, Ordering::Relaxed);
+        }
+        if f == 1 {
+            return 0;
+        }
+        // SAFETY: XInputGetState(DWORD, XINPUT_STATE*) with a 16-byte state.
+        let get: unsafe extern "system" fn(u32, *mut [u32; 4]) -> u32 = unsafe { core::mem::transmute(f) };
+        let mut all = 0u16;
+        for pad in 0..4 {
+            let mut state = [0u32; 4];
+            // SAFETY: as above.
+            if unsafe { get(pad, &mut state) } == 0 {
+                all |= (state[1] & 0xFFFF) as u16;
+            }
+        }
+        all
+    }
+
     /// Returns `GetCurrentProcessId()`.
     pub fn current_process_id() -> u32 {
         let Some(api) = api() else {
@@ -472,11 +510,15 @@ mod imp {
     pub fn current_process_id() -> u32 {
         0
     }
+
+    pub fn xinput_buttons() -> u16 {
+        0
+    }
 }
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 pub use imp::api;
 pub use imp::{
     async_key_down, call_window_proc, current_process_id, env_var, find_export, find_module,
-    focused_window, get_window_long_ptr, resolve_proc, set_window_long_ptr,
+    focused_window, get_window_long_ptr, resolve_proc, set_window_long_ptr, xinput_buttons,
 };

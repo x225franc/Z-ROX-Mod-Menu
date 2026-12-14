@@ -325,7 +325,31 @@ pub fn read_game_keyboard() -> KeyTable {
             }
             current = after;
         }
-        KeyTable::from_double_buffer(&buffers, current)
+        let mut table = KeyTable::from_double_buffer(&buffers, current);
+        merge_os_keys(&mut table);
+        table
+    }
+}
+
+/// Keys the OS says are down while the game window has the focus, added to `table`. A host that
+/// turns the keyboard into a pad itself (VODKA) may leave the game's own table empty; this keeps
+/// the menu's keys working there. Harmless where the table is filled: it only adds what is held.
+fn merge_os_keys(table: &mut KeyTable) {
+    if crate::win32::focused_window().is_none() {
+        return;
+    }
+    for &key in Key::ALL {
+        let mut vks = [key.vk(), 0, 0];
+        for (i, &v) in sided(key).iter().enumerate().take(2) {
+            vks[i + 1] = v;
+        }
+        let vk = vks[0];
+        if table.vk_down(vk) || sided(key).iter().any(|&v| table.vk_down(v)) {
+            continue;
+        }
+        if crate::win32::async_key_down(vk as i32) {
+            table.0[vk as usize] |= zrox_layout::game::KEY_DOWN;
+        }
     }
 }
 

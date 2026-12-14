@@ -12,12 +12,27 @@ of extra cheats. **Single-player only. Not for online play.**
 
 ## Compatibility
 
-Works with **VIctory** and **Larp**: start the game the way you always do (any VIctory or Larp
+Works with **VIctory**, **Larp** and **VODKA**: start the game the way you always do (any VIctory or Larp
 build, any launcher), then run `Z-ROX.exe`. It finds the running game by itself.
+
+### VODKA: as a native mod (`zrox.dll`)
+
+VODKA loads every `.dll` in its `mods` folder before the game starts, so there is no need to run
+`Z-ROX.exe` by hand:
+
+1. Download `zrox.dll` from the [Releases page](https://github.com/x225franc/Z-ROX-Mod-Menu/releases/latest).
+2. Close the game, copy it into the `mods` folder beside `vodka.exe` (VODKA launcher > Mods > Open
+   folder) and keep **Native mods** switched on.
+3. Start the game. About 25 seconds after the game image loads, open the menu with **F4**, or
+   **RB + D-pad left** on a controller (XInput pads, such as Xbox-style ones, drive the menu with the
+   D-pad, A and B; while it is open it keeps those buttons from the game).
+
+`zrox-mod.log` (in the working folder of the process) says what the DLL did. `Z-ROX.exe` also works
+with VODKA, run once the game is up. Both need the game build Z-ROX supports.
 
 ## Download
 
-Get the latest `Z-ROX.exe` from the [Releases page](https://github.com/x225franc/Z-ROX-Mod-Menu/releases/latest).
+Get the latest `Z-ROX.exe` (or `zrox.dll`, for VODKA) from the [Releases page](https://github.com/x225franc/Z-ROX-Mod-Menu/releases/latest).
 No installer, nothing else needed. To update without restarting the game: menu > "Unload Z-ROX",
 then run the new `Z-ROX.exe`.
 
@@ -72,9 +87,10 @@ Needs Rust (MSVC toolchain). Haxe 4 only to change the menu's look.
 sh build.sh
 # -> target/release/Z-ROX.exe   (trainer + menu built in)
 # -> target/release/zrox-patch.exe
+# -> target/release/zrox.dll    (the same Z-ROX as a native mod, for VODKA)
 ```
 
-`build.sh` builds the trainer, `hotload` and `kbm` mods, then `zrox-patch` and `zrox-inject`.
+`build.sh` builds the trainer, `hotload` and `kbm` mods, then `zrox-patch`, `zrox-inject` and `zrox-vodka`.
 
 ## Repository layout
 
@@ -84,7 +100,8 @@ sh build.sh
 | `crates/zrox-rt` | Runtime: hooks, command invocation, game image access |
 | `crates/zrox-layout` | The game's layout tables (command hashes, signatures) |
 | `crates/zrox-patch` | Links the trainer into the game image or a copy of the game file |
-| `crates/zrox-inject` | `Z-ROX.exe`, puts the trainer into the running game |
+| `crates/zrox-inject` | `Z-ROX.exe`, puts the trainer into the running game (also a library) |
+| `crates/zrox-vodka` | `zrox.dll`: the same, as a native mod for VODKA |
 | `crates/zrox/menu` | The menu's look (Haxe, built to `menu.gfx`) |
 | `mods/examples/trainer` | The trainer itself (menu pages and cheats) |
 | `mods/examples/*` | Other example mods (teleports, photo mode, outfit editor, world editor, ...) |

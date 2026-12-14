@@ -571,3 +571,11 @@ dependencies = [
  "libm",
  "zrox-layout",
 ]
+
+[[package]]
+name = "zrox-vodka"
+version = "0.2.7"
+dependencies = [
+ "windows-sys",
+ "zrox-inject",
+]

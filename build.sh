@@ -7,3 +7,5 @@ for m in mods/examples/trainer mods/hotload mods/examples/kbm; do
 done
 cargo build --release -p zrox-patch -p zrox-inject
 echo "built: target/release/Z-ROX.exe target/release/zrox-patch.exe"
+cargo build --release -p zrox-vodka
+echo "built: target/release/zrox.dll (the same Z-ROX as a native mod)"
